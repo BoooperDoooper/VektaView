@@ -9,7 +9,7 @@ from .functions import ParametricFunction, FunctionGraph
 from .widgets import Slider, Input, Button, Checkbox, Dropdown, Readout, Playback
 from .behavior import on_change, every_frame, run, play, pause, step, restart, save_image
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 __all__ = [
     "Error", "Window", "Axes", "NumberPlane", "Grid", "Section",
     "Dot", "Circle", "Ellipse", "Rectangle", "Polygon", "Line", "Arrow", "Vector", "Arc", "Text", "Label", "Box",
