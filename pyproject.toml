@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vektaview"
+dynamic = ["version"]
+description = "A small Python library for drawing live, interactive vector graphics and plots in a native Windows window."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Guillaume Latreille"}]
+keywords = ["visualization", "simulation", "plotting", "windows"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Education",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
+dependencies = ["numpy", "Pillow"]
+
+[project.urls]
+Homepage = "https://github.com/boooperdooop/VektaView"
+Issues = "https://github.com/boooperdooop/VektaView/issues"
+
+[tool.setuptools.dynamic]
+version = { attr = "vektaview.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+vektaview = ["assets/*.png", "py.typed"]
