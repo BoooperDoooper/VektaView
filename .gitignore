@@ -15,3 +15,8 @@ dist/
 Thumbs.db
 desktop.ini
 .DS_Store
+benchmark_baseline.json
+tests/
+examples/
+src/vektaview/*.bak
+reorganize.py

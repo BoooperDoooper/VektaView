@@ -1,4 +1,5 @@
 import ctypes as ct
+import time
 from ctypes import wintypes as wt
 from . import _win32 as w
 
@@ -45,9 +46,11 @@ def _wndproc(hwnd, msg, wparam, lparam):
             return 0
         if msg == WM_ENTERSIZEMOVE:
             win._live = True
+            win._modal_since = time.perf_counter()
             return 0
         if msg == WM_EXITSIZEMOVE:
             win._live = False
+            win._end_modal()
             w.user32.KillTimer(hwnd, SETTLE_TIMER)
             win._apply_size()
             return 0
@@ -125,6 +128,7 @@ class NativeWindow:
         """width and height are the size of the drawable (client) area in DIP."""
         self.on_close = self.on_resize = self.on_paint = None
         self.on_mouse = self.on_char = self.on_wheel = None
+        self._modal_since, self._modal_total = None, 0.0     # time spent in Windows' blocking resize / move loop
 
         w.user32.SetProcessDPIAware()                     # must run before any window exists
         try:
@@ -178,6 +182,16 @@ class NativeWindow:
 
     def present(self, hdc, canvas):
         w.blit_bgra(hdc, canvas.buffer)
+
+    def _end_modal(self):
+        if self._modal_since is not None:
+            self._modal_total += time.perf_counter() - self._modal_since
+            self._modal_since = None
+
+    def take_modal_seconds(self):
+        """Seconds spent in the resize / move loop since the last call (the main loop must not count them as animation time)."""
+        total, self._modal_total = self._modal_total, 0.0
+        return total
 
     def pump(self):
         msg = wt.MSG()

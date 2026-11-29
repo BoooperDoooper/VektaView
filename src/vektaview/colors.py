@@ -13,7 +13,7 @@ NAMED = {
 
 THEMES = {
     "light": {"background": (255, 255, 255), "foreground": (20, 20, 20)},
-    "dark": {"background": (24, 24, 28), "foreground": (235, 235, 235)},
+    "dark": {"background": (9, 9, 9), "foreground": (235, 235, 235)},
 }
 
 

@@ -9,6 +9,9 @@ from .functions import Graph
 from .objects import Object, _num, _order
 from ._png import write_png
 from .painter import Painter
+from ._input import middle_down
+from .scene3d import Scene3D
+from .viewmanager import ViewManager
 
 
 class FpsMeter:
@@ -46,6 +49,7 @@ class Window:
     """
 
     PANEL_W, PAD, MARGIN = 264.0, 12.0, 50.0
+    PANEL_TOP_GAP = 6.0                           # DIP: with tabs, the control panel starts this far below the window's top margin
     WHEEL_STEP = 48.0                             # DIP the control panel scrolls per wheel notch
     MARGINS = (84.0, 36.0, 55.0, 76.0)            # default graph insets: left, right, top, bottom (room for labels + card)
     CARD_PAD, HEADER_H, WIDGET_GAP, CARD_GAP = 12.0, 44.0, 4.0, 12.0
@@ -65,6 +69,10 @@ class Window:
         self.title, self.width, self.height = title, float(width), float(height)
         self.theme, self.background_color, self.panel = theme, background_color, panel
         self.objects, self.widgets, self._ids = [], [], {}
+        self._systems = []                            # the coordinate systems (Axes, Grid, Scene3D, ...), in creation order
+        self._scene_drag = self._scene_btn = self._scene_pan = None   # a Scene3D being orbited / panned; one of its buttons pressed
+        self._middle_probe = middle_down              # () -> is the middle mouse button down? (replaced by tests)
+        self._last_scene = None                       # the Scene3D created last: where an Axes3D goes if it is not told
         self.clock = Clock()
         self._frame_handlers, self._change_handlers = [], []
         self._now, self._force_frame = 0.0, False
@@ -79,6 +87,7 @@ class Window:
         self._trace_state = {}        # per-Trace rasterisation state
         self._sections, self._current_section, self._cards = [], None, []     # control-panel cards (see sections.py)
         self._scroll, self._scroll_max = 0.0, 0.0     # control-panel scroll offset and its limit (DIP, 0 = top)
+        self.views = ViewManager(self)               # tab strip + slots; stays empty (and unused) until views.add(...)
         _context.set_current(self)
 
     # ---- theme -------------------------------------------------------------------
@@ -118,11 +127,15 @@ class Window:
                 fail(obj._name(), f"id {obj.id!r} is already used", "ids must be unique within a window")
             self._ids[obj.id] = obj
         self.objects.append(obj)
+        if obj._is_system:
+            self._systems.append(obj)
         self._layout_dirty = self.dirty = True
 
     def _unregister(self, obj):
         if obj in self.objects:
             self.objects.remove(obj)
+        if obj in self._systems:
+            self._systems.remove(obj)
         if obj.id is not None:
             self._ids.pop(obj.id, None)
         self._layout_dirty = self.dirty = True
@@ -143,8 +156,16 @@ class Window:
         return self._ids[id]
 
     def draw_order(self):
-        vis = [o for o in self.objects if o.visible and not o._consumed]
+        hidden = self.views.hidden_ids()                      # systems that are only a tab right now (empty without views)
+        vis = [o for o in self.objects if o.visible and not o._consumed and not (hidden and self._in_hidden(o, hidden))]
         return sorted(vis, key=lambda o: (o.z or 0, o._order))
+
+    def _in_hidden(self, o, hidden):
+        """Does this object belong to a view that is not shown? (its own system, or the one its points live in)"""
+        system = o if o._is_system else o._system
+        if system is self:
+            system = o._clip_system()
+        return system is not None and id(system) in hidden
 
     # ---- layout -----------------------------------------------------------------------
     def resize(self, width, height):
@@ -156,7 +177,10 @@ class Window:
             return
         self._layout_dirty = False
         W, H = self.width, self.height
+        self.views.refresh_auto()                     # several systems and no manual placement: one large view plus tabs
         self._layout_panel()
+        if self.views.active:
+            self.views.apply(self._content)
         for o in self.objects:
             if o._is_system:
                 self._layout_axes(o)
@@ -198,7 +222,8 @@ class Window:
                 groups[index[key]][1].append(w)
             card_w = self.PANEL_W - 2 * pad
             x = (W / 2 - self.PANEL_W + pad) if self.panel == "right" else (-W / 2 + pad)
-            top_edge = y = H / 2 - pad
+            gap_top = self.PANEL_TOP_GAP if self.views.active else 0.0       # level with the tabs
+            top_edge = y = H / 2 - pad - gap_top
             cp, gap = self.CARD_PAD, self.WIDGET_GAP
             for sec, ws in groups:
                 titled = sec is not None and bool(sec.title or sec.icon)
@@ -210,7 +235,7 @@ class Window:
                 self._cards.append((sec, (x, bottom, card_w, top - bottom), titled))
                 y = bottom - self.CARD_GAP
             last_bottom = y + self.CARD_GAP
-            self._scroll_max = max(0.0, (top_edge - last_bottom) - (H - 2 * pad))
+            self._scroll_max = max(0.0, (top_edge - last_bottom) - (H - 2 * pad - gap_top))
             self._scroll = min(max(self._scroll, 0.0), self._scroll_max)
             if self._scroll:                                        # scrolling = moving every rectangle up
                 s = self._scroll
@@ -227,8 +252,12 @@ class Window:
         self._content = (L, B, R, T)
 
     def _layout_axes(self, ax):
+        cell = self.views.cell_for(ax)
+        if cell is not None:                                   # a view: its layout cell is its card
+            ax._place_in_cell(cell)
+            return
         W, H, p = self.width, self.height, ax._placement
-        ML, MR, MT, MB = self.MARGINS
+        ML, MR, MT, MB = ax._margins(self.MARGINS)
         L, B, R, T = self._content
         left = -W / 2 + p["left"] if "left" in p else L + ML
         right = W / 2 - p["right"] if "right" in p else R - MR
@@ -269,6 +298,18 @@ class Window:
             else:
                 h.call()
 
+    MAX_FRAME_DT = 0.25                           # s: a longer loop pass is a stall, and counts as this much animation time
+
+    @classmethod
+    def _frame_dt(cls, elapsed, modal=0.0):
+        """Real time the animation advances for one pass of the main loop.
+
+        `elapsed` is the wall-clock time since the previous pass and `modal` the part of it spent inside Windows'
+        resize / move loop, which blocks our loop. That part does not count: time stands still while the window is
+        dragged, so objects resume where they were. Any other stall (a debugger break, a very slow frame) is capped.
+        """
+        return min(max(elapsed - modal, 0.0), cls.MAX_FRAME_DT)
+
     def update(self, real_dt):
         """One tick of the application: real_dt is elapsed real time in seconds."""
         self._now += real_dt
@@ -276,13 +317,16 @@ class Window:
             if h.due is not None and self._now >= h.due:
                 h.call()
         self.clock.advance(real_dt)
+        self.views.sync_time(self.clock.time)             # every shown view's own animation time moves on; hidden ones wait
         force, self._force_frame = self._force_frame, False
         for h in self._frame_handlers:
+            if h.view is not None and not self.views.runs(h.view):
+                continue                                  # the animation of a hidden view is paused (views.animation_policy)
             period = 1.0 / h.fps
             h.acc += real_dt
             if force or h.acc >= period:
                 h.acc %= period
-                h.fn(self.clock.time)
+                h.fn(self.clock.time if h.view is None else self.views.time_for(h.view))
                 self.dirty = True
         for o in self.objects:
             sample = getattr(o, "_sample", None)
@@ -294,8 +338,8 @@ class Window:
         for o in reversed(self.draw_order()):
             if o._is_system or not o.contains(x, y):
                 continue
-            inside = getattr(o._system, "contains_window", None)
-            if inside is not None and not inside(x, y):         # clipped away by its coordinate system: not clickable
+            system = o._clip_system()
+            if system is not None and not system.contains_window(x, y):     # clipped away by its system: not clickable
                 continue
             return o
         return None
@@ -308,6 +352,21 @@ class Window:
         return None
 
     def _object_move(self, x, y):
+        if self.views.mouse_move(x, y):                         # hovering a tab
+            return
+        if self._scene_drag is not None:                        # orbiting a 3D scene with the left button
+            scene, x0, y0 = self._scene_drag
+            scene.orbit_drag(x - x0, y - y0)
+            self._scene_drag = (scene, x, y)
+            return
+        over = self._scene_at(x, y)
+        name = over.button_at(x, y) if over is not None else None
+        for s in self._systems:                                 # highlight the button under the mouse
+            if isinstance(s, Scene3D):
+                want = name if s is over else None
+                if s._hover_button != want:
+                    s._hover_button = want
+                    self.dirty = True
         if self._pan is not None:                               # a Grid is being panned: the plane follows the cursor
             grid, x0, y0, start, moved = self._pan
             moved = moved or abs(x - x0) + abs(y - y0) > 3      # a few DIP of slack so a click stays a click
@@ -345,6 +404,16 @@ class Window:
             self._hovered = hit
 
     def _object_down(self, x, y):
+        if self.views.mouse_down(x, y):                         # a press on a tab
+            return
+        scene = self._scene_at(x, y)
+        if scene is not None:                                   # a press inside a 3D scene: its Reset button, or the start of an orbit
+            name = scene.button_at(x, y)
+            if name is not None:
+                self._scene_btn = (scene, name)
+            else:
+                self._scene_drag = (scene, x, y)
+            return
         grid = self._pannable_at(x, y)
         if grid is not None and grid._button_hit(x, y):
             self._pan_button = grid                             # the "Recenter" button acts when the mouse is released on it
@@ -359,6 +428,15 @@ class Window:
             self._pan = (grid, x, y, (float(grid.center[0]), float(grid.center[1])), False)
 
     def _object_up(self, x, y):
+        pressed, self._scene_btn = self._scene_btn, None
+        dragged, self._scene_drag = self._scene_drag, None
+        if pressed is not None:                                 # a 3D scene button acts when released on it
+            if pressed[0].button_at(x, y) == pressed[1]:
+                pressed[0].press_button(pressed[1])
+                self.dirty = True
+            return
+        if dragged is not None:
+            return
         button, self._pan_button = self._pan_button, None
         if button is not None:
             if button._button_hit(x, y):
@@ -378,7 +456,7 @@ class Window:
                 fn()
             return
         for ax in reversed(self.draw_order()):
-            if ax._is_system and ax.contains_window(x, y):
+            if ax._is_system and hasattr(ax, "to_data") and ax.contains_window(x, y):
                 dx, dy = ax.to_data((x, y))
                 for fn in ax._click:
                     fn(dx, dy)
@@ -401,9 +479,17 @@ class Window:
                 h.call()
 
     def mouse_move(self, x, y):
+        if self.views.dragging:                                 # a tab is being pressed or dragged: it owns the mouse
+            self.views.mouse_move(x, y)
+            return
+        if self._middle_pan(x, y):                              # panning a 3D scene with the middle button
+            return
         if self._captured is not None:
             self._captured.mouse_move(x, y)
             self.dirty = True
+            return
+        if self._scene_drag is not None:                        # keep orbiting even when the mouse passes over the panel
+            self._object_move(x, y)
             return
         w = self._widget_at(x, y)
         if w is not self._hover_w:
@@ -435,11 +521,16 @@ class Window:
             self._captured = w
 
     def mouse_up(self, x, y):
+        if self.views.dragging:
+            self.views.mouse_up(x, y)
+            self.dirty = True
+            return
         w, self._captured = self._captured, None
         if w is not None:
             w.mouse_up(x, y)
             self.dirty = True
-        elif self._widget_at(x, y) is None or self._pan is not None or self._pan_button is not None:
+        elif (self._widget_at(x, y) is None or self._pan is not None or self._pan_button is not None
+              or self._scene_drag is not None or self._scene_btn is not None):
             self._object_up(x, y)
 
     def _over_panel(self, x):
@@ -447,8 +538,41 @@ class Window:
             return x >= self.width / 2 - self.PANEL_W
         return self.panel == "left" and x <= -self.width / 2 + self.PANEL_W
 
+    def _scene_at(self, x, y):
+        """The topmost visible 3D scene under the window point, or None (hidden views and tabs do not count)."""
+        hidden = self.views.hidden_ids()
+        for s in reversed(self._systems):
+            if isinstance(s, Scene3D) and s.visible and id(s) not in hidden and s.contains_window(x, y):
+                return s
+        return None
+
+    def _middle_pan(self, x, y):
+        """Pan a 3D scene while the middle button is held. The native layer reports only the left button, so the middle
+        button is read from the system at every mouse move: pressing it and then moving inside a scene starts a pan,
+        and the first move without it ends the pan."""
+        down = self._middle_probe()
+        if self._scene_pan is not None:
+            if not down:
+                self._scene_pan = None
+                return False
+            scene, x0, y0 = self._scene_pan
+            scene.pan_drag(x - x0, y - y0)
+            self._scene_pan = (scene, x, y)
+            return True
+        if down and self._scene_drag is None and self._captured is None:
+            scene = self._scene_at(x, y)
+            if scene is not None:
+                self._scene_pan = (scene, x, y)
+                return True
+        return False
+
     def mouse_wheel(self, x, y, notches):
-        """Mouse wheel at window point (x, y). Wheel up (positive notches) scrolls the control panel towards its top."""
+        """Mouse wheel at window point (x, y). Over a 3D scene it zooms; elsewhere wheel up (positive notches)
+        scrolls the control panel towards its top."""
+        scene = self._scene_at(x, y)
+        if scene is not None and self._captured is None:
+            scene.wheel(notches)
+            return
         if self._scroll_max <= 0 or self._captured is not None or not self._over_panel(x):
             return
         if self._open_dd is not None:
@@ -552,7 +676,7 @@ class Window:
         last = time.perf_counter()
         while native.pump():
             now = time.perf_counter()
-            if self._tick(canvas, now - last):
+            if self._tick(canvas, self._frame_dt(now - last, native.take_modal_seconds())):
                 native.invalidate()
             if self._title_dirty:
                 self._title_dirty = False

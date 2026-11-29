@@ -164,6 +164,32 @@ class Object:
     def _anchor_window(self):
         return self._to_window_point(getattr(self, self._ANCHOR))
 
+    def _clip_system(self):
+        """The Axes / Grid this object is clipped to, or None when it may draw anywhere in the window.
+
+        An object bound with .to_axes(...) is clipped to that system. An unbound object built only from other
+        objects (an Arrow between two dots, a Label on a dot, a Circle around a dot) is clipped to their common
+        system, so it disappears together with them. A plain (x, y) tuple among its points, or objects that live
+        in different systems, switch clipping off: a window-space arrow may still point into a plot.
+        """
+        if getattr(self._system, "_is_system", False):
+            return self._system
+        points = [getattr(self, p) for p in self._POINTS] + [q for pl in self._POINT_LISTS for q in getattr(self, pl)]
+        if not points or not all(isinstance(p, Object) for p in points):
+            return None
+        systems = [p._clip_system() for p in points]
+        return systems[0] if systems[0] is not None and all(s is systems[0] for s in systems) else None
+
+    def _trace_points(self):
+        """{name: (x, y) in window coordinates} of the points a Trace can follow with Trace(target, point=name)."""
+        return {"center": self._anchor_window()}
+
+    def _trace_point(self, point):
+        pts = self._trace_points()
+        if isinstance(point, (str, int)) and not isinstance(point, bool) and point in pts:
+            return pts[point]
+        fail(self._name(), f"has no traceable point {point!r}", f"choose one of {list(pts)}")
+
     def window_position(self):
         return self._anchor_window()
 
@@ -371,6 +397,11 @@ class Polygon(_Shape):
         pts = np.array(self.points_window())
         return tuple(pts.max(axis=0) - pts.min(axis=0))
 
+    def _trace_points(self):
+        pts = {i: p for i, p in enumerate(self.points_window())}
+        pts["center"] = self._anchor_window()
+        return pts
+
     def contains(self, x, y):
         pts = self.points_window()
         inside = False
@@ -397,6 +428,10 @@ class Line(Object):
 
     def _anchor_window(self):
         return self._to_window_point(self.start)
+
+    def _trace_points(self):
+        a, b = self.endpoints_window()
+        return {"start": a, "end": b, "origin": a, "tip": b}
 
 
 class Arrow(Line):
@@ -425,10 +460,17 @@ class Vector(Object):
         """tip = start + magnitude*(cos a, sin a), evaluated in the vector's own system."""
         sx, sy = self._to_own(self.start)
         a = math.radians(self.angle) if self.degrees else self.angle
+        straight = getattr(self._system, "_vector_tip", None)
+        if straight is not None:                 # polar: stay straight on screen
+            return straight(self._anchor_window(), self.magnitude, a)
         return self._system.to_window((sx + self.magnitude * math.cos(a), sy + self.magnitude * math.sin(a)))
 
     def endpoints_window(self):
         return self._anchor_window(), self.tip_window()
+
+    def _trace_points(self):
+        a, b = self.endpoints_window()
+        return {"start": a, "end": b, "origin": a, "tip": b}
 
 
 class Arc(Object):
@@ -454,7 +496,13 @@ class Arc(Object):
             a1 += 2 * math.pi
         t = np.linspace(a0, a1, n)
         cx, cy = self._anchor_window()
-        return cx + self.radius * np.cos(t), cy + self.radius * np.sin(t)
+        scale = getattr(self._system, "_arc_scale", None)       # polar: radius in r units
+        radius = self.radius * scale() if scale is not None else self.radius
+        return cx + radius * np.cos(t), cy + radius * np.sin(t)
+
+    def _trace_points(self):
+        X, Y = self.points_window()
+        return {"center": self._anchor_window(), "start": (float(X[0]), float(Y[0])), "end": (float(X[-1]), float(Y[-1]))}
 
 
 class Text(Object):
@@ -520,6 +568,9 @@ class Box(Object):
     def _anchor_window(self):
         return self.child._anchor_window()
 
+    def _clip_system(self):
+        return self.child._clip_system()
+
     def _set_anchor_direct(self, pt):
         self.child._set_anchor_direct(pt)
 
@@ -533,3 +584,69 @@ class Box(Object):
                   + ", ".join(d.id or d._name() for d in deps), "remove or re-point those objects first")
         self.window._unregister(self)
         self.window._unregister(self.child)
+
+
+class Bezier(Object):
+    """A quadratic (3 control points) or cubic (4 control points) Bezier curve.
+
+    Bezier(points, color=None, thickness=1)
+
+    The curve starts at the first control point and ends at the last; the inner points pull it towards them.
+    Each control point is a tuple in the curve's coordinate system or another object (a live reference, so the
+    curve follows a dragged dot). The curve is evaluated in data coordinates and then mapped to the screen,
+    so it is clipped and transformed like a graph. Its anchor (for Label, Trace, ...) is the curve's midpoint.
+    Trace(curve, point=...) can follow a control point (0, 1, 2, ...) or "start" / "end".
+    """
+
+    _PARAMS = Object._PARAMS + ("points", "color", "thickness")
+    _ANCHOR = None
+    _POINT_LISTS = ("points",)
+
+    def __init__(self, points, color=None, thickness=1, **common):
+        self.points, self.color, self.thickness = list(points), color, thickness
+        super().__init__(**common)
+
+    def _validate_extra(self):
+        self._req(len(self.points) in (3, 4),
+                  f"a Bezier needs 3 control points (quadratic) or 4 (cubic), got {len(self.points)}",
+                  "pass e.g. points=[(0, 0), (2, 5), (5, 5), (7, 0)]")
+        self._req(_num(self.thickness) and self.thickness >= 0, "thickness must be >= 0", "pass a DIP value")
+
+    def _control_window(self):
+        return [self._to_window_point(p) for p in self.points]
+
+    def points_window(self, n=None):
+        """The curve as (X, Y) arrays in window coordinates. n = number of samples (default: from the curve's length)."""
+        ctrl = np.array([self._to_own(p) for p in self.points], float)
+        if n is None:
+            w = np.array(self._control_window(), float)
+            length = float(np.hypot(*np.diff(w, axis=0).T).sum())
+            n = int(min(max(length / 3.0, 24), 600))
+        t = np.linspace(0.0, 1.0, n)[:, None]
+        if len(ctrl) == 3:
+            pts = (1 - t) ** 2 * ctrl[0] + 2 * (1 - t) * t * ctrl[1] + t ** 2 * ctrl[2]
+        else:
+            pts = (1 - t) ** 3 * ctrl[0] + 3 * (1 - t) ** 2 * t * ctrl[1] + 3 * (1 - t) * t ** 2 * ctrl[2] + t ** 3 * ctrl[3]
+        return self._system.to_window_array(pts[:, 0], pts[:, 1])
+
+    def _anchor_window(self):
+        X, Y = self.points_window(33)
+        return (float(X[16]), float(Y[16]))
+
+    def _size(self):
+        X, Y = self.points_window()
+        return (float(np.nanmax(X) - np.nanmin(X)), float(np.nanmax(Y) - np.nanmin(Y)))
+
+    def contains(self, x, y):
+        X, Y = self.points_window()
+        a, b = np.column_stack([X[:-1], Y[:-1]]), np.column_stack([X[1:], Y[1:]])
+        ab = b - a
+        denom = np.maximum((ab ** 2).sum(1), 1e-12)
+        t = np.clip(((np.array([x, y]) - a) * ab).sum(1) / denom, 0, 1)
+        d = np.hypot(*(a + t[:, None] * ab - np.array([x, y])).T)
+        return bool(np.nanmin(d) <= max(self.thickness / 2, 1.0) + 4)
+
+    def _trace_points(self):
+        pts = {i: p for i, p in enumerate(self._control_window())}
+        pts["start"], pts["end"] = pts[0], pts[len(self.points) - 1]
+        return pts

@@ -47,7 +47,7 @@ class WidgetPaint:
     def _palette(self, w=None):
         bg, fg = tuple(self.window.background), tuple(self.window.foreground)
         section = getattr(w, "section", None)
-        return {"panel": mix(bg, fg, 0.07), "field": mix(bg, fg, 0.13), "hover": mix(bg, fg, 0.21),
+        return {"panel": mix(bg, fg, 0.04), "field": mix(bg, fg, 0.13), "hover": mix(bg, fg, 0.21),
                 "press": mix(bg, fg, 0.29), "border": mix(bg, fg, 0.30), "dim": mix(bg, fg, 0.62),
                 "fg": fg, "accent": section.color if section is not None else ACCENT}
 

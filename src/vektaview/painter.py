@@ -10,11 +10,16 @@ from . import _text
 from ._widget_paint import CARD_R, WidgetPaint
 from .colors import parse_color
 from .functions import Graph, Plot
-from .objects import Object, Arc, Arrow, Box, Circle, Dot, Ellipse, Label, Line, Polygon, Rectangle, Text, Vector
-from .systems import Axes
+from .polar import PolarAxes
+from ._polar_paint import draw_polar
+from .objects import Object, Arc, Arrow, Bezier, Box, Circle, Dot, Ellipse, Label, Line, Polygon, Rectangle, Text, Vector
+from .systems import Axes, CARD_EDGE, CARD_PAD, LABEL_SIZE, TICK_LEN, TICK_SIZE, TITLE_SIZE
 from .trace import Trace
+from .scene3d import Scene3D, BUTTONS
+from .dots import Dots, stamp
+from ._views_paint import draw_drag, draw_strip
 
-TICK_LEN, TICK_SIZE, LABEL_SIZE, TITLE_SIZE, LEGEND_SIZE, FPS_SIZE = 5, 12, 14, 16, 12, 12
+LEGEND_SIZE, FPS_SIZE = 12, 12
 SMALL = 24      # polyline segments whose box fits in SMALL x SMALL pixels are rasterised in one batch
 
 
@@ -91,11 +96,14 @@ class Painter(WidgetPaint):
 
         t0 = time.perf_counter()
         record(-3, False, self._graph_cards)                    # neutral cards behind the graphs (below every object)
+        record(-5, False, self._view_strip)                     # the tab strip, flowing into the main card
         for o in win.draw_order():
             record(id(o), True, self._draw_object, o)
         record(-4, False, self._grid_buttons)                   # the Recenter pills sit above everything drawn in the grids
+        record(-7, False, self._scene_buttons)                  # the Reset pill of the 3D scenes
         for key, fn in self._widget_items():
             record(key, False, fn)
+        record(-6, False, self._view_drag)                      # while a tab is dragged: drop outlines and the ghost tab, on top of everything
         t_rec = time.perf_counter() - t0
 
         size = (self.pw, self.ph, self.scale)
@@ -122,12 +130,12 @@ class Painter(WidgetPaint):
         else:
             changed = bool(rects)
             n_rects = len(rects)
+            boxes = np.array([self._rec_bbox(r) or (1, 1, 0, 0) for r in recs], dtype=np.int64).reshape(-1, 4)
             for R in rects:
                 target[R[1]:R[3], R[0]:R[2]] = fill
-                for r in recs:
-                    box = self._rec_bbox(r)
-                    if box is None or not _touch(box, R):
-                        continue
+                hit = np.flatnonzero((boxes[:, 0] <= R[2]) & (boxes[:, 2] >= R[0]) & (boxes[:, 1] <= R[3]) & (boxes[:, 3] >= R[1]))
+                for ri in hit:                              # only the records whose box touches this dirty rectangle
+                    r = recs[ri]
                     for j, item in enumerate(r.items):
                         bb = self._bb(r, j)
                         if bb is not None and _touch(bb, R):
@@ -219,6 +227,10 @@ class Painter(WidgetPaint):
     def _item_bbox(self, name, a):
         """Device-pixel box (x0, y0, x1, y1) that the item can touch, or None if it draws nothing."""
         s = self.scale
+        if name == "frame":
+            x, y, img, L = a
+            x0, y0, x1, y1 = max(x, L[0]), max(y, L[1]), min(x + img.shape[1], L[2]), min(y + img.shape[0], L[3])
+            return (x0, y0, x1, y1) if x0 < x1 and y0 < y1 else None
         if name == "image":
             x, y, _rgb, cov, _al, L = a
             x0, y0, x1, y1 = max(x, L[0]), max(y, L[1]), min(x + cov.shape[1], L[2]), min(y + cov.shape[0], L[3])
@@ -251,6 +263,13 @@ class Painter(WidgetPaint):
                 w, h = h, w
             x0, y0 = x * s - anchor[0] * w, y * s - anchor[1] * h
             bb = (x0 - 2, y0 - 2, x0 + w + 2, y0 + h + 2)
+        elif name == "cloud":
+            x, y, r, _cols, _single, _al, lim = a
+            fin = np.isfinite(x) & np.isfinite(y)
+            if not fin.any():
+                return None
+            pad = float(r[fin].max()) * s + 2
+            bb = (x[fin].min() * s - pad, y[fin].min() * s - pad, x[fin].max() * s + pad, y[fin].max() * s + pad)
         else:
             return (0, 0, self.pw, self.ph)
         L = self._px_lim(lim)
@@ -291,6 +310,14 @@ class Painter(WidgetPaint):
         if name == "text":
             st, x, y, size, col, al, lim, anchor, bold, rotate = a
             return st, x * s, y * s, max(1, int(round(size * s))), col, al, L(lim), anchor, bold, rotate
+        if name == "cloud":
+            x, y, r, cols, single, al, lim = a
+            return x * s, y * s, r * s, cols, single, al, L(lim)
+        if name == "frame":
+            x, y, img, lim = a
+            if R is not None:
+                lim = (max(lim[0], R[0]), max(lim[1], R[1]), min(lim[2], R[2]), min(lim[3], R[3]))
+            return x, y, img, lim
         if name == "image":
             x, y, rgb, cov, al, lim = a
             if R is not None:
@@ -300,17 +327,21 @@ class Painter(WidgetPaint):
 
     @staticmethod
     def _k(a):
-        if isinstance(a, np.ndarray):
+        """Hashable fingerprint of one draw argument (fast paths for plain numbers: this runs for every item, every frame)."""
+        t = type(a)
+        if t is float or t is int or t is str or t is bool or a is None:
+            return a
+        if t is np.ndarray:
             return a.tobytes()
-        if isinstance(a, (list, tuple)):
-            return tuple(Painter._k(x) for x in a)
+        if t is list or t is tuple:
+            return tuple([x if (type(x) is float or type(x) is int) else Painter._k(x) for x in a])
         if isinstance(a, (np.floating, np.integer)):
             return a.item()
         return a
 
     def _emit(self, name, *args):
         self._items.append((name, args))
-        self._sigs.append((name, tuple(self._k(a) for a in args)))
+        self._sigs.append((name, tuple([self._k(a) for a in args])))
         self._bbs.append(_UNSET)
         self._deltas.append(None)
 
@@ -331,17 +362,20 @@ class Painter(WidgetPaint):
         self._bbs.append(_UNSET)
         self._deltas.append(delta)
 
+    def frame(self, key, x, y, img, lim):
+        """A finished picture (BGRA uint8, device pixels) copied to (x, y). It is fingerprinted by `key`, not by its
+        pixels, so a 3D scene that did not change costs nothing to compare."""
+        self._items.append(("frame", (x, y, img, lim)))
+        self._sigs.append(("frame", key))
+        self._bbs.append(_UNSET)
+        self._deltas.append(None)
+
     def to_px(self, x, y):
         return np.asarray(x, float) + self.W / 2, self.H / 2 - np.asarray(y, float)
 
     def _clip_system(self, obj):
-        """The Axes / Grid that clips this object: its own, or (for a Label) the one of the object it labels."""
-        system = getattr(obj, "_system", None)
-        if isinstance(system, Axes):
-            return system
-        if isinstance(obj, Label) and isinstance(obj.at, Object):
-            return self._clip_system(obj.at)
-        return None
+        """The Axes / Grid that clips this object (see Object._clip_system), or None."""
+        return obj._clip_system()
 
     def _clip_of(self, obj):
         system = self._clip_system(obj)
@@ -592,6 +626,12 @@ class Painter(WidgetPaint):
         self._bbs.append(_UNSET)
         self._deltas.append(None)
 
+    def _r_frame(self, x, y, img, lim):
+        h, w = img.shape[:2]
+        X0, Y0, X1, Y1 = max(x, lim[0]), max(y, lim[1]), min(x + w, lim[2]), min(y + h, lim[3])
+        if X0 < X1 and Y0 < Y1:
+            self.buf[Y0:Y1, X0:X1, :3] = img[Y0 - y:Y1 - y, X0 - x:X1 - x, :3]
+
     def _r_image(self, x, y, rgb, cov, alpha, lim):
         h, w = cov.shape
         X0, Y0, X1, Y1 = max(x, lim[0]), max(y, lim[1]), min(x + w, lim[2]), min(y + h, lim[3])
@@ -643,9 +683,15 @@ class Painter(WidgetPaint):
     # ------------------------------------------------------------------ objects -> display lists
     def _draw_object(self, o):
         a = o.opacity
+        if isinstance(o, PolarAxes):
+            return draw_polar(self, o, a)
         if isinstance(o, Axes):
             return self._axes(o, a)
+        if isinstance(o, Scene3D):
+            return self._scene3d(o, a)
         lim = self._clip_of(o)
+        if isinstance(o, Dots):
+            return self._dots(o, a, lim)
         if isinstance(o, Graph):
             return self._graph(o, a, lim)
         if isinstance(o, Plot):
@@ -664,6 +710,8 @@ class Painter(WidgetPaint):
             return self._polygon_obj(o, a, lim)
         if isinstance(o, Arc):
             return self._arc(o, a, lim)
+        if isinstance(o, Bezier):
+            return self._bezier(o, a, lim)
         if isinstance(o, (Text, Label)):
             x, y = self.to_px(*o.window_position())
             return self.text(o.text, float(x), float(y), o.size, self._color(o.color), a, lim)
@@ -688,23 +736,37 @@ class Painter(WidgetPaint):
         xt, yt = ax.ticks(0), ax.ticks(1)
         gx = self.to_px(*ax.to_window_array(xt, np.full_like(xt, ylo)))[0]
         gy = self.to_px(*ax.to_window_array(np.full_like(yt, xlo), yt))[1]
+        cx, cy = ax._axis_cross()                                      # where the axis lines meet (data units)
+        ox = self._snap(self.to_px(*ax.to_window((cx, ylo)))[0])       # x of the vertical axis line, in pixels
+        oy = self._snap(self.to_px(*ax.to_window((xlo, cy)))[1])       # y of the horizontal axis line, in pixels
         if ax.grid:
             for x in gx:
                 self.polyline([self._snap(x)] * 2, [py0, py1], 1, color, 0.18 * a, lim)
             for y in gy:
                 self.polyline([px0, px1], [self._snap(y)] * 2, 1, color, 0.18 * a, lim)
-        if ax.show_ticks:
-            for x in gx:
-                self.polyline([self._snap(x)] * 2, [py1, py1 + TICK_LEN], 1, color, a, lim)
-            for y in gy:
-                self.polyline([px0 - TICK_LEN, px0], [self._snap(y)] * 2, 1, color, a, lim)
-        if ax.show_ticks or ax.outline:
+        if ax.outline:
             self.polyline([px0, px1, px1, px0, px0], [py0, py0, py1, py1, py0], 1, color, a, lim)
-        self._axes_text(ax, a, color, lim, gx, gy, xt, yt, px0, px1, py0, py1)
+        if ax.axis:
+            self.polyline([px0, px1], [oy, oy], 1.5, color, a, lim)
+            self.polyline([ox, ox], [py1, py0], 1.5, color, a, lim)
+            if ax._arrow_tips_on():
+                self.polygon([px1, px1 - 9, px1 - 9], [oy, oy - 4, oy + 4], color, a, lim)
+                self.polygon([ox, ox - 4, ox + 4], [py0, py0 + 9, py0 + 9], color, a, lim)
+            if ax.show_ticks:
+                x_out, y_out = oy >= py1 - 0.5, ox <= px0 + 0.5            # axis on the bottom / left edge: marks point outwards
+                for x, v in zip(gx, xt):
+                    if ax._crosses_inside(0) and abs(v) < 1e-9 * max(1.0, ax._step(0)):
+                        continue                                            # the y axis passes here
+                    self.polyline([self._snap(x)] * 2, [oy, oy + TICK_LEN] if x_out else [oy - 3, oy + 3], 1, color, a, lim)
+                for y, v in zip(gy, yt):
+                    if ax._crosses_inside(1) and abs(v) < 1e-9 * max(1.0, ax._step(1)):
+                        continue                                            # the x axis passes here
+                    self.polyline([ox - TICK_LEN, ox] if y_out else [ox - 3, ox + 3], [self._snap(y)] * 2, 1, color, a, lim)
+        self._axes_text(ax, a, color, lim, gx, gy, xt, yt, px0, px1, py0, py1, ox, oy)
         if ax.legend:
             self._legend(ax, a, color, lim, px0, px1, py0, py1)
 
-    def _axes_text(self, ax, a, color, lim, gx, gy, xt, yt, px0, px1, py0, py1):
+    def _axes_text(self, ax, a, color, lim, gx, gy, xt, yt, px0, px1, py0, py1, ox, oy):
         cx = (px0 + px1) / 2
         if ax.title:
             self.text(ax.title, cx, py0 - 8, TITLE_SIZE, color, a, lim, anchor=(0.5, 1.0), bold=True)
@@ -712,10 +774,21 @@ class Painter(WidgetPaint):
             return
         xs = [self._fmt(v) for v in xt]
         ys = [self._fmt(v) for v in yt]
-        for x, s in zip(gx, xs):
-            self.text(s, float(x), py1 + TICK_LEN + 3, TICK_SIZE, color, a, lim, anchor=(0.5, 0.0))
-        for y, s in zip(gy, ys):
-            self.text(s, px0 - TICK_LEN - 4, float(y), TICK_SIZE, color, a, lim, anchor=(1.0, 0.5))
+        x_out, y_out = oy >= py1 - 0.5, ox <= px0 + 0.5
+        inside_x, inside_y = ax._crosses_inside(0), ax._crosses_inside(1)
+        x_off = TICK_LEN + 3 if x_out else 7
+        y_off = TICK_LEN + 4 if y_out else 7
+        zx, zy = 1e-9 * max(1.0, ax._step(0)), 1e-9 * max(1.0, ax._step(1))
+        for x, s, v in zip(gx, xs, xt):
+            if inside_x and inside_y and abs(v) < zx:
+                continue                                                    # one shared "0" is drawn at the origin
+            self.text(s, float(x), oy + x_off, TICK_SIZE, color, a, lim, anchor=(0.5, 0.0))
+        for y, s, v in zip(gy, ys, yt):
+            if inside_y and not y_out and abs(v) < zy:
+                continue                                                    # it would sit on the x axis line
+            self.text(s, ox - y_off, float(y), TICK_SIZE, color, a, lim, anchor=(1.0, 0.5))
+        if inside_x and inside_y:
+            self.text(self._fmt(0), ox - 5, oy + 4, TICK_SIZE, color, a, lim, anchor=(1.0, 0.0))
         tick_h = max((self._text_wh(s, TICK_SIZE)[1] for s in xs), default=0)
         tick_w = max((self._text_wh(s, TICK_SIZE)[0] for s in ys), default=0)
 
@@ -724,11 +797,17 @@ class Painter(WidgetPaint):
                 return f"{label} [{unit}]"
             return label or (f"[{unit}]" if unit else None)
         xl, yl = full(ax.x_label, ax.x_unit), full(ax.y_label, ax.y_unit)
-        if xl:
-            self.text(xl, cx, py1 + TICK_LEN + 3 + tick_h + 6, LABEL_SIZE, color, a, lim, anchor=(0.5, 0.0))
-        if yl:
-            self.text(yl, px0 - TICK_LEN - 4 - tick_w - 8, (py0 + py1) / 2, LABEL_SIZE, color, a, lim,
-                      anchor=(1.0, 0.5), rotate=True)
+        if ax.axis_position == "origin":                                    # names at the tips of the axes
+            if xl:
+                self.text(xl, px1 - 12, oy - 6, LABEL_SIZE, color, a, lim, anchor=(1.0, 1.0))
+            if yl:
+                self.text(yl, ox + 10, py0 + 4, LABEL_SIZE, color, a, lim, anchor=(0.0, 0.0))
+        else:                                                               # names outside the plot, centred
+            if xl:
+                self.text(xl, cx, py1 + TICK_LEN + 3 + tick_h + 6, LABEL_SIZE, color, a, lim, anchor=(0.5, 0.0))
+            if yl:
+                self.text(yl, px0 - TICK_LEN - 4 - tick_w - 8, (py0 + py1) / 2, LABEL_SIZE, color, a, lim,
+                          anchor=(1.0, 0.5), rotate=True)
 
     def _legend(self, ax, a, color, lim, px0, px1, py0, py1):
         entries = ax.legend_entries()
@@ -755,56 +834,94 @@ class Painter(WidgetPaint):
             return f"{label} [{unit}]"
         return label or (f"[{unit}]" if unit else None)
 
+    def _recenter_pill(self, rect, hover, label, lim):
+        """The pill of a view-reset button, window rectangle (left, bottom, right, top): a target icon (ring, dot and four ticks) and
+        a label. A 2D grid's "Recenter" and a 3D scene's "Reset" are drawn by this one function, so they look the same."""
+        pal = self._palette()
+        x0, y0 = self.to_px(rect[0], rect[3])
+        x1, y1 = self.to_px(rect[2], rect[1])
+        x0, y0, x1, y1 = float(x0), float(y0), float(x1), float(y1)
+        self._fill(x0, y0, x1, y1, pal["press"] if hover else pal["hover"], 1.0, (y1 - y0) / 2, lim)
+        cx, cy = x0 + 16, (y0 + y1) / 2
+        self.ring(cx, cy, 5, 1.5, pal["fg"], 1.0, lim)                    # target icon: ring, dot and four ticks
+        self.disc(cx, cy, 1.5, pal["fg"], 1.0, lim)
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            self.polyline([cx + 5 * dx, cx + 8 * dx], [cy + 5 * dy, cy + 8 * dy], 1.5, pal["fg"], 1.0, lim)
+        self.text(label, x0 + 30, cy, 12, pal["fg"], 1.0, lim, anchor=(0.0, 0.5))
+
     def _grid_buttons(self):
         """A "Recenter" pill in the corner of every Grid whose view was panned away from its home."""
-        pal = self._palette()
         lim = (0, 0, self.W, self.H)
         for o in self.window.draw_order():
             rect = o._button_rect() if hasattr(o, "_button_rect") else None
-            if rect is None:
+            if rect is not None:
+                self._recenter_pill(rect, o.hover_button, "Recenter", lim)
+
+    def _scene3d(self, sc, a):
+        """A Scene3D: its title, its picture (rendered at device resolution, again only when something changed), and on
+        top of the picture the numbers and letters of its Axes3D, placed where the camera sees their points."""
+        L, B, R, T = sc.rect
+        (x0, y0), (x1, y1) = self.to_px(L, T), self.to_px(R, B)
+        x0, y0, x1, y1 = float(x0), float(y0), float(x1), float(y1)
+        pal = self._palette()
+        if sc.title:
+            self.text(sc.title, (x0 + x1) / 2, y0 - 8, TITLE_SIZE, pal["fg"], a, (0, 0, self.W, self.H), anchor=(0.5, 1.0), bold=True)
+        s = self.scale
+        ix, iy = int(round(x0 * s)), int(round(y0 * s))
+        w, h = int(round(x1 * s)) - ix, int(round(y1 * s)) - iy
+        if w < 2 or h < 2:
+            return
+        background = parse_color(sc.background) if sc.background is not None else pal["panel"]
+        key, img = sc.render_frame(w, h, background, pal["fg"])
+        self.frame(key, ix, iy, img, self._px_lim((0, 0, self.W, self.H)))
+        specs = sc.label_specs()
+        if specs:
+            sx, sy, _d, visible = sc.camera.project(np.array([p for _t, p, _k, _c in specs]), w, h)
+            box = (x0, y0, x1, y1)
+            for (text, _p, kind, color), u, v, ok in zip(specs, sx, sy, visible):
+                if ok and np.isfinite(u) and np.isfinite(v):
+                    self.text(text, x0 + float(u) / s, y0 + float(v) / s, LABEL_SIZE if kind == "axis" else TICK_SIZE,
+                              color if color is not None else pal["fg"], 1.0, box, anchor=(0.5, 0.5), bold=(kind == "axis"))
+
+    def _scene_buttons(self):
+        """The Reset pill in the bottom-right corner of every visible Scene3D whose camera was moved away from its home."""
+        lim = (0, 0, self.W, self.H)
+        hidden = self.window.views.hidden_ids()
+        labels = {name: label for name, label, _w in BUTTONS}
+        for sc in self.window._systems:
+            if not isinstance(sc, Scene3D) or not sc.visible or id(sc) in hidden:
                 continue
-            x0, y0 = self.to_px(rect[0], rect[3])
-            x1, y1 = self.to_px(rect[2], rect[1])
-            x0, y0, x1, y1 = float(x0), float(y0), float(x1), float(y1)
-            self._fill(x0, y0, x1, y1, pal["press"] if o.hover_button else pal["hover"], 1.0, (y1 - y0) / 2, lim)
-            cx, cy = x0 + 16, (y0 + y1) / 2
-            self.ring(cx, cy, 5, 1.5, pal["fg"], 1.0, lim)                    # target icon: ring, dot and four ticks
-            self.disc(cx, cy, 1.5, pal["fg"], 1.0, lim)
-            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                self.polyline([cx + 5 * dx, cx + 8 * dx], [cy + 5 * dy, cy + 8 * dy], 1.5, pal["fg"], 1.0, lim)
-            self.text("Recenter", x0 + 30, cy, 12, pal["fg"], 1.0, lim, anchor=(0.0, 0.5))
+            for name, rect in sc._button_rects().items():
+                self._recenter_pill(rect, sc._hover_button == name, labels[name], lim)
+
+    def _view_strip(self):
+        if self.window.views.active:
+            draw_strip(self, self.window.views)
+
+    def _view_drag(self):
+        if self.window.views.active and self.window.views.drag is not None:
+            draw_drag(self, self.window.views)
 
     def _graph_cards(self):
         """A neutral rounded card behind every visible Axes / NumberPlane (plot area + tick labels + axis labels + title)."""
         pal = self._palette()
         lim = (0, 0, self.W, self.H)
         for o in self.window.draw_order():
-            if isinstance(o, Axes):
+            if isinstance(o, (Axes, Scene3D)):
                 x0, y0, x1, y1 = self._axes_card(o)
                 self._fill(x0, y0, x1, y1, pal["panel"], o.opacity, CARD_R, lim)
 
-    def _axes_card(self, ax, pad=14.0, edge=12.0):
+    def _axes_card(self, ax, pad=CARD_PAD, edge=CARD_EDGE):
+        """The card behind a plot: the cell a layout gave it, or its rectangle plus the room the system says it
+        needs (Axes._insets) plus padding."""
+        if ax._cell is not None:
+            (x0, y0), (x1, y1) = self.to_px(ax._cell[0], ax._cell[3]), self.to_px(ax._cell[2], ax._cell[1])
+            return float(x0), float(y0), float(x1), float(y1)
         L, B, R, T = ax.rect
         (x0, y0), (x1, y1) = self.to_px(L, T), self.to_px(R, B)
-        x0, y0, x1, y1 = float(x0), float(y0), float(x1), float(y1)
-        left, top, right, bottom = x0, y0, x1, y1
-        if ax.show_ticks:
-            xs = [self._fmt(v) for v in ax.ticks(0)]
-            ys = [self._fmt(v) for v in ax.ticks(1)]
-            tick_w = max((self._text_wh(s, TICK_SIZE)[0] for s in ys), default=0)
-            tick_h = max((self._text_wh(s, TICK_SIZE)[1] for s in xs), default=0)
-            left, bottom = x0 - TICK_LEN - 4 - tick_w, y1 + TICK_LEN + 3 + tick_h
-            if xs:
-                right = x1 + self._text_wh(xs[-1], TICK_SIZE)[0] / 2
-            top = y0 - tick_h / 2
-            xl, yl = self._axis_label(ax.x_label, ax.x_unit), self._axis_label(ax.y_label, ax.y_unit)
-            if xl:
-                bottom += 6 + self._text_wh(xl, LABEL_SIZE)[1]
-            if yl:
-                left -= 8 + self._text_wh(yl, LABEL_SIZE, rotate=True)[0]
-        if ax.title:
-            top = min(top, y0 - 8 - self._text_wh(ax.title, TITLE_SIZE, True)[1])
-        return (max(left - pad, edge), max(top - pad, edge), min(right + pad, self.W - edge), min(bottom + pad, self.H - edge))
+        left, top, right, bottom = ax._insets()
+        return (max(float(x0) - left - pad, edge), max(float(y0) - top - pad, edge),
+                min(float(x1) + right + pad, self.W - edge), min(float(y1) + bottom + pad, self.H - edge))
 
     def _graph(self, g, a, lim):
         if g.thickness <= 0:
@@ -828,8 +945,32 @@ class Painter(WidgetPaint):
                 self.polyline([x - 3, x + 3], [y - 3, y + 3], 1.5, color, a, lim)
                 self.polyline([x - 3, x + 3], [y + 3, y - 3], 1.5, color, a, lim)
 
+    TRACE_BUDGET = 0.008         # seconds per frame spent rasterising a trace; a long trace finishes over the next frames
+    TRACE_BATCH = 512            # segments rasterised per vectorised call
+
+    def _raster_run(self, cov, rx, ry, half):
+        """Add the segments of the polyline (rx, ry) to cov; non-finite points break the line. Returns the device box touched (or None)."""
+        ok = np.isfinite(rx) & np.isfinite(ry)
+        idx = np.arange(len(rx))
+        runs = [idx] if ok.all() else [r[ok[r]] for r in np.split(idx, np.flatnonzero(~ok))]
+        box = None
+        for run in runs:
+            if len(run) < 2:
+                continue
+            x, y = rx[run], ry[run]
+            if np.abs(x).max() > 1e6 or np.abs(y).max() > 1e6:       # far off-screen: clip each segment on its own
+                lim = (0, 0, cov.shape[1], cov.shape[0])
+                for i in range(1, len(x)):
+                    self._segment_clipped(cov, x[i - 1], y[i - 1], x[i], y[i], half, lim)
+            else:
+                self._stroke_cov(cov, 0, 0, x, y, half)               # all segments at once
+            b = (float(x.min()) - half - 2, float(y.min()) - half - 2, float(x.max()) + half + 2, float(y.max()) + half + 2)
+            box = b if box is None else (min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3]))
+        return box
+
     def _trace(self, o, a, lim):
-        """Incremental trace: coverage is accumulated once per new segment; each frame replays stored pixels."""
+        """Incremental trace: coverage is accumulated once per new segment; each frame replays stored pixels.
+        New segments are rasterised in vectorised batches, at most TRACE_BUDGET seconds per frame."""
         if o.thickness <= 0:
             return
         color = self._color(o.color)
@@ -837,7 +978,7 @@ class Painter(WidgetPaint):
         px, py = self.to_px(X, Y)
         n = len(px)
         if o.head and n:
-            hx, hy = self.to_px(*o.target.window_position())
+            hx, hy = self.to_px(*o._tracked_window())
             self.polyline([float(px[-1]), float(hx)], [float(py[-1]), float(hy)], o.thickness, color, a, lim)
         if n < 2:
             return
@@ -856,16 +997,20 @@ class Painter(WidgetPaint):
                                   "seen": np.zeros((self.ph, self.pw), bool),
                                   "ys": np.empty(1024, np.int32), "xs": np.empty(1024, np.int32)}
         cov, seen = st["cov"], st["seen"]
-        lo = [None, None, None, None]
-        delta = None
-        for i in range(max(st["n"], 1), n):
-            ax_, ay_, bx_, by_ = sx[i - 1], sy[i - 1], sx[i], sy[i]
-            if not (math.isfinite(ax_) and math.isfinite(ay_) and math.isfinite(bx_) and math.isfinite(by_)):
-                continue
-            self._segment_clipped(cov, ax_, ay_, bx_, by_, half, plim)
-            seg = (min(ax_, bx_) - half - 2, min(ay_, by_) - half - 2, max(ax_, bx_) + half + 2, max(ay_, by_) + half + 2)
-            lo = list(seg) if lo[0] is None else [min(lo[0], seg[0]), min(lo[1], seg[1]), max(lo[2], seg[2]), max(lo[3], seg[3])]
-        if lo[0] is not None:
+        lo, delta = None, None
+        done = max(st["n"], 1)                                      # points [0, done) are already in cov
+        t_end = time.perf_counter() + self.TRACE_BUDGET
+        while done < n:
+            upto = min(n, done + self.TRACE_BATCH)
+            b = self._raster_run(cov, sx[done - 1:upto], sy[done - 1:upto], half)
+            if b is not None:
+                lo = b if lo is None else (min(lo[0], b[0]), min(lo[1], b[1]), max(lo[2], b[2]), max(lo[3], b[3]))
+            done = upto
+            if time.perf_counter() > t_end:
+                break
+        if done < n:
+            self.window.dirty = True                                # the rest of the trace is drawn over the next frames
+        if lo is not None:
             x0_, y0_ = max(int(math.floor(lo[0])), plim[0]), max(int(math.floor(lo[1])), plim[1])
             x1_, y1_ = min(int(math.ceil(lo[2])), plim[2]), min(int(math.ceil(lo[3])), plim[3])
             if x0_ < x1_ and y0_ < y1_:
@@ -881,11 +1026,18 @@ class Painter(WidgetPaint):
                     st["xs"] = np.resize(st["xs"], cap)
                 st["ys"][k:k + add], st["xs"][k:k + add] = ys_ + y0_, xs_ + x0_
                 st["k"] = k + add
-        st["n"], st["sx"], st["sy"] = n, sx, sy
+        st["n"], st["sx"], st["sy"] = done, sx, sy
         if st["k"]:
             k = st["k"]
-            self.sparse((st["gen"], n, float(sx[-1]), float(sy[-1]), color, a, plim),
+            self.sparse((st["gen"], done, float(sx[done - 1]), float(sy[done - 1]), color, a, plim),
                         cov, st["ys"][:k], st["xs"][:k], color, a, delta=delta)
+
+    def _bezier(self, o, a, lim):
+        if o.thickness <= 0:
+            return
+        X, Y = o.points_window()
+        px, py = self.to_px(X, Y)
+        self.polyline(px, py, o.thickness, self._color(o.color), a, lim)
 
     def _line_like(self, o, a, lim):
         (x0, y0), (x1, y1) = o.endpoints_window()
@@ -898,6 +1050,23 @@ class Painter(WidgetPaint):
             self.segment_dashed(px0, py0, px1, py1, o.thickness, color, a, lim)
         else:
             self.polyline([px0, px1], [py0, py1], o.thickness, color, a, lim)
+
+    def _dots(self, o, a, lim):
+        """A Dots object: one item holding every position (see dots.py). The outline colour of Dot is not supported."""
+        n = len(o.positions)
+        if n == 0:
+            return
+        X, Y = o._window_xy()
+        x, y = self.to_px(X, Y)
+        rad = o.radius if isinstance(o.radius, np.ndarray) else np.full(n, float(o.radius))
+        if isinstance(o.fill, np.ndarray):
+            cols, single = np.ascontiguousarray(o.fill[:, ::-1], dtype=np.float64), False       # RGB -> BGR, the buffer order
+        else:
+            cols, single = np.array([self._color(o.fill if o.fill is not None else o.color)[::-1]], dtype=np.float64), True
+        self._emit("cloud", np.ascontiguousarray(x, dtype=np.float64), np.ascontiguousarray(y, dtype=np.float64), rad, cols, single, a, lim)
+
+    def _r_cloud(self, x, y, r, cols, single, alpha, lim):
+        stamp(self.buf, x, y, r, cols, single, alpha, lim)
 
     def _dot(self, o, a, lim):
         cx, cy = (float(v) for v in self.to_px(*o.window_position()))

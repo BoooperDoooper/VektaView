@@ -22,8 +22,8 @@ class Clock:
 
 
 class FrameHandler:
-    def __init__(self, fn, fps):
-        self.fn, self.fps, self.acc = fn, float(fps), 0.0
+    def __init__(self, fn, fps, view=None):
+        self.fn, self.fps, self.acc, self.view = fn, float(fps), 0.0, view
 
 
 class ChangeHandler:
@@ -56,13 +56,25 @@ def on_change(*widgets, debounce=0, on_release=False):
     return decorator
 
 
-def every_frame(fps=60):
+def every_frame(fps=60, view=None):
+    """Call the decorated function `fps` times per second with the animation time in seconds.
+
+    view=None   the function belongs to the window: it always runs and receives the window clock's time.
+    view=axes   the function belongs to the view that shows this coordinate system (or to a View object). While that
+                view is hidden, and window.views.animation_policy is "pause_hidden" (the default), the function does
+                not run, and the time it receives stands still too, so the animation resumes exactly where it stopped
+                when the view is shown again. With "continue_hidden" it keeps running with the window clock's time.
+    """
+    from .viewmanager import View
     window = _context.current("every_frame")
     if not isinstance(fps, (int, float)) or fps <= 0:
         fail("every_frame", f"fps must be positive (got {fps!r})", "pass e.g. fps=60")
+    if view is not None and not (getattr(view, "_is_system", False) or isinstance(view, View)):
+        fail("every_frame", f"view must be a coordinate system or a View (got {view!r})",
+             "pass the Axes the function animates, e.g. @vv.every_frame(fps=60, view=axes)")
 
     def decorator(fn):
-        window._frame_handlers.append(FrameHandler(fn, fps))
+        window._frame_handlers.append(FrameHandler(fn, fps, view))
         return fn
     return decorator
 
