@@ -29,11 +29,11 @@ import time
 import numpy as np
 
 from .camera3d import Camera3D
-from .colors import parse_color
-from .errors import fail
-from .objects import Object, _num
+from ..core.colors import parse_color
+from ..core.errors import fail
+from ..d2.objects import Object, _num
 from .render3d import Renderer3D
-from .systems import CARD_EDGE, CARD_PAD, TITLE_SIZE, _text_wh
+from ..d2.systems import CARD_EDGE, CARD_PAD, TITLE_SIZE, _text_wh
 
 ORBIT_PER_DIP = 0.008                                           # radians of camera rotation per DIP of mouse travel
 SETTLE = 0.2                                                  # seconds of a still mouse after which the full picture is drawn again

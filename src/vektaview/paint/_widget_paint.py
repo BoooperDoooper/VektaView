@@ -181,7 +181,7 @@ class WidgetPaint:
         lim = (int(fx0) + 2, int(fy0), int(fx1) - 2, int(fy1))
         self._label(w.text, fx0 + 10, (fy0 + fy1) / 2, pal["fg"], lim=lim)
         if w.focused:
-            from . import _text
+            from ..core import _text
             cx = fx0 + 10 + _text.measure(w.text, TEXT_SIZE)[0] + 1 if w.text else fx0 + 10
             self.polyline([cx, cx], [fy0 + 6, fy1 - 6], 1, pal["fg"], 1.0, lim)
 

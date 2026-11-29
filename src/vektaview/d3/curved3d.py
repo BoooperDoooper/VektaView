@@ -20,8 +20,8 @@ import math
 
 import numpy as np
 
-from .errors import fail
-from .objects import _num
+from ..core.errors import fail
+from ..d2.objects import _num
 
 AXIS_COLORS = ((255, 105, 105), (105, 225, 125), (120, 170, 255))          # first, second, third coordinate
 TIP_LENGTH, TIP_RADIUS, LABEL_GAP = 0.03, 0.0135, 0.16       # arrow tips and the gap to the letters, as fractions of the size of the box

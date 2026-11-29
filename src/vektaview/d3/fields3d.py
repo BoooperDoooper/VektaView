@@ -35,8 +35,8 @@ import math
 
 import numpy as np
 
-from .errors import fail
-from .objects import _num
+from ..core.errors import fail
+from ..d2.objects import _num
 from .objects3d import Object3D, _rgb
 from .surfaces3d import COLORMAPS, colormap_colors
 

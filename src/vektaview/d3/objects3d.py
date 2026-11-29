@@ -25,12 +25,12 @@ import math
 
 import numpy as np
 
-from . import _context
+from ..core import _context
 from .axes3d import Axes3D
-from .colors import parse_color
-from .errors import fail
-from .objects import Object as _Object2D
-from .objects import _num
+from ..core.colors import parse_color
+from ..core.errors import fail
+from ..d2.objects import Object as _Object2D
+from ..d2.objects import _num
 from .scene3d import Scene3D
 
 DEFAULT_SOLID = (110, 170, 240)
@@ -530,9 +530,9 @@ class _Dimensional(type):
         return issubclass(sub, (cls._d2, cls._d3))
 
 
-from .objects import Arrow as _Arrow2D     # noqa: E402  (the 2D classes keep their own module)
-from .objects import Dot as _Dot2D         # noqa: E402
-from .objects import Line as _Line2D       # noqa: E402
+from ..d2.objects import Arrow as _Arrow2D     # noqa: E402  (the 2D classes keep their own module)
+from ..d2.objects import Dot as _Dot2D         # noqa: E402
+from ..d2.objects import Line as _Line2D       # noqa: E402
 
 
 class Line(metaclass=_Dimensional):

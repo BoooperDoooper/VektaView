@@ -24,10 +24,10 @@ the cost bounded (the oldest points are dropped).
 """
 import numpy as np
 
-from .errors import fail
-from .objects import Object, _num
+from ..core.errors import fail
+from ..d2.objects import Object, _num
 from .objects3d import Cone3D, Cylinder3D, Line3D, Object3D, _basis, _Dimensional, _rgb
-from .trace import Trace as _Trace2D
+from ..d2.trace import Trace as _Trace2D
 
 _ALIASES = (("origin", "start"), ("tip", "end"), ("tip", "top"), ("center", "middle"), ("centre", "middle"),
             ("center", "position"), ("centre", "position"))

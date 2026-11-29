@@ -29,10 +29,10 @@ import math
 
 import numpy as np
 
-from .errors import fail
-from .objects import Bezier as _Bezier2D
-from .objects import Vector as _Vector2D
-from .objects import _num
+from ..core.errors import fail
+from ..d2.objects import Bezier as _Bezier2D
+from ..d2.objects import Vector as _Vector2D
+from ..d2.objects import _num
 from .objects3d import Object3D, _dim, _Dimensional, _is_point3, _rgb, cone_mesh
 from .surfaces3d import _PointListDimensional
 

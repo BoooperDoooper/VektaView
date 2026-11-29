@@ -1,6 +1,6 @@
 import math
 import numpy as np
-from . import _text
+from ..core import _text
 from .functions import Graph, Plot
 from .objects import Object, _num, _order, _is_pair
 

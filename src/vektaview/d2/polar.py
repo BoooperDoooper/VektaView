@@ -7,7 +7,7 @@ r units and its angle from the theta = 0 direction. An Arc has its radius in r u
 import math
 from fractions import Fraction
 import numpy as np
-from .errors import fail
+from ..core.errors import fail
 from .objects import Object, _num
 from .systems import Axes, TICK_SIZE, TITLE_SIZE, _fmt, _text_wh
 

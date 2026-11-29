@@ -1,7 +1,7 @@
 """Control-panel sections: titled, colour-accented cards that group widgets."""
-from . import _context
-from .colors import parse_color
-from .errors import fail
+from ..core import _context
+from ..core.colors import parse_color
+from ..core.errors import fail
 
 ACCENTS = ("#8b5cf6", "#14b8a6", "#f97316", "#3b82f6", "#ec4899", "#22c55e")   # used in turn when no color is given
 ICONS = ("play", "cube", "file", "sliders", "gear", "chart")

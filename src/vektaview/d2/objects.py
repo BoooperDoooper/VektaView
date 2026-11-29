@@ -1,9 +1,9 @@
 import itertools
 import math
 import numpy as np
-from . import _context
-from .colors import parse_color
-from .errors import fail
+from ..core import _context
+from ..core.colors import parse_color
+from ..core.errors import fail
 
 _order = itertools.count()
 
@@ -19,7 +19,7 @@ def _is_pair(p):
 
 def text_size(text, size):
     """Real size in DIP from the text backend (GDI on Windows)."""
-    from ._text import measure
+    from ..core._text import measure
     return measure(text, size)
 
 

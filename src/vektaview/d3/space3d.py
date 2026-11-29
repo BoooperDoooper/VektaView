@@ -27,8 +27,8 @@ import math
 
 from .axes3d import Axes3D, RANGE_NAMES
 from .curved3d import MAX_TICKS
-from .errors import fail
-from .objects import _num
+from ..core.errors import fail
+from ..d2.objects import _num
 
 COORDINATES = ("cartesian", "cylindrical", "spherical")
 ONLY_IN_AXES3D = RANGE_NAMES + ("axis", "show_ticks", "tick_labels", "labels", "arrow_tips", "ticks", "color", "thickness")

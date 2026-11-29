@@ -20,3 +20,4 @@ tests/
 examples/
 src/vektaview/*.bak
 reorganize.py
+reorganize_manifest.json

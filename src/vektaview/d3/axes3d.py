@@ -34,11 +34,11 @@ import math
 
 import numpy as np
 
-from . import _context
-from .colors import parse_color
+from ..core import _context
+from ..core.colors import parse_color
 from .curved3d import (LABEL_GAP, MAX_TICKS, TIP_LENGTH, TIP_RADIUS, SEGMENTS, SYSTEMS, fmt, mix as _mix, nice_step, parse_range as _range, tick_values)
-from .errors import fail
-from .objects import _num
+from ..core.errors import fail
+from ..d2.objects import _num
 from .scene3d import not_2d
 
 PLANES = {"xy": (0, 1), "xz": (0, 2), "yz": (1, 2)}

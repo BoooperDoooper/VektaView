@@ -6,17 +6,17 @@ item by item, and re-rasterises only the dirty rectangles. A resize or a canvas 
 import math
 import time
 import numpy as np
-from . import _text
+from ..core import _text
 from ._widget_paint import CARD_R, WidgetPaint
-from .colors import parse_color
-from .functions import Graph, Plot
-from .polar import PolarAxes
+from ..core.colors import parse_color
+from ..d2.functions import Graph, Plot
+from ..d2.polar import PolarAxes
 from ._polar_paint import draw_polar
-from .objects import Object, Arc, Arrow, Bezier, Box, Circle, Dot, Ellipse, Label, Line, Polygon, Rectangle, Text, Vector
-from .systems import Axes, CARD_EDGE, CARD_PAD, LABEL_SIZE, TICK_LEN, TICK_SIZE, TITLE_SIZE
-from .trace import Trace
-from .scene3d import Scene3D, BUTTONS
-from .dots import Dots, stamp
+from ..d2.objects import Object, Arc, Arrow, Bezier, Box, Circle, Dot, Ellipse, Label, Line, Polygon, Rectangle, Text, Vector
+from ..d2.systems import Axes, CARD_EDGE, CARD_PAD, LABEL_SIZE, TICK_LEN, TICK_SIZE, TITLE_SIZE
+from ..d2.trace import Trace
+from ..d3.scene3d import Scene3D, BUTTONS
+from ..d2.dots import Dots, stamp
 from ._views_paint import draw_drag, draw_strip
 
 LEGEND_SIZE, FPS_SIZE = 12, 12

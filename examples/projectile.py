@@ -1,5 +1,5 @@
 import numpy as np
-from vektaview.window import Window
+from vektaview.app.window import Window
 import vektaview as vv
 
 # ---------------------------------------------------------------- initial conditions

@@ -25,7 +25,7 @@ import os
 
 import numpy as np
 
-from .colors import parse_color
+from ..core.colors import parse_color
 from .objects import Object, _num
 
 try:

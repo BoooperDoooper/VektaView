@@ -1,5 +1,5 @@
-from . import _context
-from .errors import fail
+from ..core import _context
+from ..core.errors import fail
 
 
 class Clock:

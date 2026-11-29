@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "vektaview"
 dynamic = ["version"]
-description = "A small Python library for drawing live, interactive vector graphics and plots in a native Windows window."
+description = "A small Python library for interactive, animated 2D and 3D visualizations of mathematics and physics in a native Windows window."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Guillaume Latreille"}]
-keywords = ["visualization", "simulation", "plotting", "windows"]
+authors = [{ name = "Guillaume Latreille" }]
+keywords = ["visualization", "simulation", "plotting", "3d", "physics", "windows"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Education",
@@ -21,15 +21,21 @@ classifiers = [
 ]
 dependencies = ["numpy", "Pillow"]
 
+[project.optional-dependencies]
+# the 3D renderer and the fast Dots backends run as compiled numba kernels
+3d = ["numba"]
+
 [project.urls]
-Homepage = "https://github.com/boooperdooop/VektaView"
-Issues = "https://github.com/boooperdooop/VektaView/issues"
+Homepage = "https://github.com/BoooperDoooper/VektaView"
+Issues = "https://github.com/BoooperDoooper/VektaView/issues"
 
 [tool.setuptools.dynamic]
 version = { attr = "vektaview.__version__" }
 
+# finds vektaview and its sub-packages (core, d2, d3, paint, app, platform): each folder needs an __init__.py
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["vektaview*"]
 
 [tool.setuptools.package-data]
 vektaview = ["assets/*.png", "py.typed"]

@@ -28,13 +28,13 @@ does both for you, and checks the shape.
 """
 import numpy as np
 
-from .errors import fail
-from .objects import _num
+from ..core.errors import fail
+from ..d2.objects import _num
 from .objects3d import Object3D, _Dimensional, _rgb
 from .surfaces3d import COLORMAPS, colormap_colors
 
 try:                                                     # the 2D Dots, if this build has one
-    from .dots import Dots as _Dots2D
+    from ..d2.dots import Dots as _Dots2D
 except ImportError:
     _Dots2D = None
 

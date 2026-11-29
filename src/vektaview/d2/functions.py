@@ -1,5 +1,5 @@
 import numpy as np
-from .errors import fail
+from ..core.errors import fail
 from .objects import Object, _is_pair, _num
 
 
@@ -35,7 +35,7 @@ class Graph(Object):
         self._system, self._bound = system, True
 
     def _validate_extra(self):
-        from .widgets import Widget
+        from ..app.widgets import Widget
         self._req(isinstance(self.function, (ParametricFunction, FunctionGraph)),
                   "function must be a vv.FunctionGraph or vv.ParametricFunction",
                   "wrap your lambda, e.g. vv.FunctionGraph(lambda x: x**2)")

@@ -1,16 +1,16 @@
 import time
 import numpy as np
-from . import _context
+from ..core import _context
 from .behavior import Clock
-from .canvas import CpuCanvas
-from .colors import THEMES, parse_color
-from .errors import fail
-from .functions import Graph
-from .objects import Object, _num, _order
-from ._png import write_png
-from .painter import Painter
+from ..core.canvas import CpuCanvas
+from ..core.colors import THEMES, parse_color
+from ..core.errors import fail
+from ..d2.functions import Graph
+from ..d2.objects import Object, _num, _order
+from ..core._png import write_png
+from ..paint.painter import Painter
 from ._input import middle_down
-from .scene3d import Scene3D
+from ..d3.scene3d import Scene3D
 from .viewmanager import ViewManager
 
 
@@ -636,14 +636,14 @@ class Window:
 
     def run(self, start_delay=1.0):
         try:
-            from ._native import NativeWindow
+            from ..platform._native import NativeWindow
         except (ImportError, AttributeError, OSError):
             fail("run", "the native window needs Windows", "run this program on Windows")
-        from ._icon import set_taskbar_identity, set_window_icon
+        from ..platform._icon import set_taskbar_identity, set_window_icon
         set_taskbar_identity()
         native = NativeWindow(self.title, int(self.width), int(self.height))     # sizes in DIP
         set_window_icon(native._hwnd, self.icon)
-        from ._frame import apply_default_frame
+        from ..platform._frame import apply_default_frame
         apply_default_frame(native._hwnd)
         self.scale = native.scale
         canvas = CpuCanvas(round(self.width * self.scale), round(self.height * self.scale))

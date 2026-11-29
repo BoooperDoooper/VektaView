@@ -39,9 +39,9 @@ import math
 
 import numpy as np
 
-from .errors import fail
-from .objects import Polygon as _Polygon2D
-from .objects import _num
+from ..core.errors import fail
+from ..d2.objects import Polygon as _Polygon2D
+from ..d2.objects import _num
 from .objects3d import DEFAULT_SOLID, Object3D, _basis, _dim, _Dimensional, _rgb
 
 OUTLINE_BIAS = 5e-3                    # relative depth tolerance of outlines and wireframes: they lie exactly on their surface

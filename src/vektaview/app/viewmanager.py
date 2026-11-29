@@ -25,8 +25,8 @@ Hidden views and animation
   run: they belong to the window. Traces keep following their target either way.
 """
 import math
-from . import _text
-from .errors import fail
+from ..core import _text
+from ..core.errors import fail
 from .views import Arrangement, SLOTS, ViewError, card_rects, drop_zones, split_area, zone_at
 
 POLICIES = ("pause_hidden", "continue_hidden")

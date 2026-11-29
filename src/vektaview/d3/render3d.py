@@ -23,7 +23,7 @@ import time
 
 import numpy as np
 
-from .errors import fail
+from ..core.errors import fail
 
 try:
     if os.environ.get("VEKTAVIEW_NO_NUMBA"):

@@ -55,7 +55,7 @@ class GdiText:
     def __init__(self):
         import ctypes as ct
         from ctypes import wintypes as wt
-        from . import _win32 as w32
+        from ..platform import _win32 as w32
         self.ct, self.wt, self.w32 = ct, wt, w32
         g = self.g = ct.WinDLL("gdi32", use_last_error=True)
         class SIZE(ct.Structure):

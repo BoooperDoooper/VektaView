@@ -52,7 +52,7 @@ import math
 
 import numpy as np
 
-from .errors import fail
+from ..core.errors import fail
 
 PARAMS = ("position", "target", "up", "fov", "projection", "ortho_height", "near", "far")
 SPHERICAL = ("azimuth", "elevation", "distance")
